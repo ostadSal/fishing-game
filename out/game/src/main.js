@@ -14,6 +14,7 @@ import { hourOf } from './fish.js';
 import { createDay as createQuestDay, recordCast as recordQuestCast, updateQuests } from './quests.js';
 import { buildToastQueue, createDayState, evaluateUnlocks, recordCast as recordAchCast, recordCatch as recordAchCatch, rollDayIfNew } from './achievements.js';
 import { createTutorial } from './tutorial.js';
+import { talesLine } from './tales.js';
 
 const STEP = 1 / 60;
 const MAX_FRAME = 0.25;
@@ -33,6 +34,8 @@ const tutorial = createTutorial();
 const input = createInput(canvas);
 const renderer = createRenderer(canvas);
 world.state.reelInput = () => input.reeling();
+// The dock regular's flavor line for the HUD, read straight off the day state.
+world.state.talesLine = () => talesLine(world.state);
 
 const ui = { logOpen: false, shopIndex: 0, shopRows: shopRows(world.state.angler), hasSave: false };
 
