@@ -43,8 +43,18 @@ export const sfx = {
   splash: () => blip(420, 0.25, 'sine', 0.2, 90),
   /** Timid tick of a nibble. */
   nibble: () => blip(700, 0.06, 'square', 0.07),
+  /** A swirl: the fish circles the bait, a soft low breath under the float. */
+  swirl: () => blip(290, 0.2, 'sine', 0.1, 200),
+  /** The line singing near its limit: a thin rising whine. */
+  sing: () => blip(1350, 0.22, 'sine', 0.08, 1620),
   /** Strong double-thump of a real bite. */
   bite: () => { blip(240, 0.12, 'square', 0.22); setTimeout(() => blip(190, 0.16, 'square', 0.24), 90); },
+  /** The Gilded Koi shows itself: a bright little shimmer. */
+  koiRise: () => { blip(880, 0.1, 'triangle', 0.14); setTimeout(() => blip(1175, 0.12, 'triangle', 0.14), 90); setTimeout(() => blip(1568, 0.22, 'triangle', 0.14), 180); },
+  /** The Gilded Koi is hooked: a deep warm gong. */
+  koiHook: () => blip(220, 0.42, 'triangle', 0.22, 110),
+  /** The sky turns mid-day: a low breath of wind. */
+  weather: () => blip(150, 0.5, 'sawtooth', 0.06, 90),
   /** Strike hook-set thwack. */
   hook: () => blip(140, 0.12, 'square', 0.25, 70),
   /** Clicking reel while cranking. */

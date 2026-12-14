@@ -3,8 +3,8 @@
 // fixed step and queues events the caller consumes (sound, toasts). Angler state is
 // created by createAngler() and saved between days by the persistence layer.
 
-import { CLOCK, FIGHT, LINES, LURES, RODS, SPOTS, VIEW } from './config.js';
-import { hourOf, makeAmbient, rollFish, stepAmbient } from './fish.js';
+import { CLOCK, FIGHT, GILDED_KOI, KOI, LINES, LURES, RODS, SPOTS, VIEW, WEATHER } from './config.js';
+import { hourOf, makeAmbient, rollFish, rollGildedKoi, stepAmbient } from './fish.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -23,6 +23,18 @@ const ROD_TIP_X = 300;
 const ROD_TIP_Y = 296;
 const DAY_MINUTES = (CLOCK.endHour - CLOCK.startHour) * 60;
 const LANDED_HOLD = 2.6;
+
+/** Weighted weather pick for a fresh day (or a mid-day turn). */
+function rollWeather(random) {
+  let total = 0;
+  for (const w of WEATHER) total += w.weight;
+  let ticket = random() * total;
+  for (const w of WEATHER) {
+    ticket -= w.weight;
+    if (ticket <= 0) return w;
+  }
+  return WEATHER[0];
+}
 
 /** Everything that carries over between days: money, gear and the day count. */
 export function createAngler() {
@@ -58,12 +70,15 @@ export function lureOf(angler) { return LURES.find((l) => l.id === angler.lureId
  * `random` is the seeded generator for this day.
  */
 export function createDay(angler, random) {
+  const weather = rollWeather(random);
   const state = {
     angler,
     screen: SCREEN_TITLE,
     phase: PHASE_IDLE,
     minutes: 0,
-    wind: (random() * 2 - 1) * 70,
+    weather,
+    weatherShiftIn: 120 + random() * 240,
+    wind: (random() * 2 - 1) * 70 * weather.windScale,
     spotIndex: 0,
     power: 0,
     powerDir: 1,
@@ -72,11 +87,13 @@ export function createDay(angler, random) {
     castDistance: 0,
     landedX: 0,
     spotAtBobber: null,
-    wait: { timer: 0, nibblesLeft: 0, nextEventIn: 0 },
+    wait: { timer: 0, nibblesLeft: 0, nextEventIn: 0, swirled: false },
+    koiArm: false,
     bite: { kind: '', t: 0, window: 0 },
     fight: null,
     landed: null,
     landedT: 0,
+    pursePop: 0,
     toast: null,
     toastT: 0,
     ambient: makeAmbient(7, random, VIEW),
@@ -120,18 +137,23 @@ export function createDay(angler, random) {
     emit('cast');
   }
 
-  function beginWait() {
+  function beginWait(fresh = false) {
     const lure = lureOf(angler);
     const spot = state.spotAtBobber;
     const hour = hourOf(state.minutes);
     const depthFactor = 0.6 + spot.depth * 0.8;
     const nightFactor = hour < 7 || hour > 18 ? 1.25 : 1;
-    const meanWait = 7 / (lure.bite * depthFactor * nightFactor);
+    const meanWait = 7 / (lure.bite * depthFactor * nightFactor * state.weather.biteScale);
     state.phase = PHASE_WAITING;
+    if (fresh) {
+      // A fresh cast in the cool hours may arm a Gilded Koi visit for this sit.
+      state.koiArm = (hour < KOI.beforeHour || hour > KOI.afterHour) && random() < KOI.chance;
+    }
     state.wait = {
       timer: 0,
       nibblesLeft: Math.floor(random() * 3),
       nextEventIn: meanWait * (0.5 + random()),
+      swirled: fresh ? false : state.wait?.swirled ?? false,
     };
   }
 
@@ -139,14 +161,42 @@ export function createDay(angler, random) {
     state.bite = { kind: 'nibble', t: 0, window: 0.45 };
     state.wait.nibblesLeft -= 1;
     state.wait.nextEventIn = 1.2 + random() * 2.5;
+    state.splashRings.push({ x: state.bobber.x, y: VIEW.waterY, t: 0.6, scale: 0.45 });
     emit('nibble');
+  }
+
+  /** A swirl: the fish circles the bait. A tell for the attentive, not a strike
+   *  cue — and when the koi is the one circling, the rings run gold. */
+  function triggerSwirl() {
+    state.bite = { kind: 'swirl', t: 0, window: 0.8 };
+    state.wait.swirled = true;
+    state.wait.nextEventIn = 0.55 + random() * 0.55;
+    state.splashRings.push({ x: state.bobber.x, y: VIEW.waterY, t: 0.35, color: state.koiArm ? '#ffd98a' : undefined });
+    emit('swirl');
   }
 
   function triggerBite() {
     const spot = state.spotAtBobber;
-    state.bite = { kind: 'real', t: 0, window: FIGHT.strikeWindow };
-    state.pendingFish = rollFish(spot.id, hourOf(state.minutes), lureOf(angler).id, random);
-    emit('bite');
+    const koi = state.koiArm === true;
+    state.koiArm = false;
+    if (state.wait) state.wait.swirled = false;
+    state.bite = {
+      kind: 'real',
+      t: 0,
+      window: FIGHT.strikeWindow * (koi ? FIGHT.koiWindowScale : 1),
+      koi,
+    };
+    state.pendingFish = koi
+      ? rollGildedKoi(random)
+      : rollFish(spot.id, hourOf(state.minutes), lureOf(angler).id, random, state.weather);
+    if (koi) {
+      state.splashRings.push({ x: state.bobber.x, y: VIEW.waterY, t: 0.1, color: '#ffd98a' });
+      state.splashRings.push({ x: state.bobber.x, y: VIEW.waterY, t: 0.35, color: '#ffd98a' });
+      emit('koiRise');
+    } else {
+      state.splashRings.push({ x: state.bobber.x, y: VIEW.waterY, t: 0.4 });
+      emit('bite');
+    }
   }
 
   function strike() {
@@ -155,6 +205,7 @@ export function createDay(angler, random) {
     } else if (state.phase === PHASE_WAITING) {
       // Striked at nothing, or too late: the water goes quiet and the fish spooks.
       if (state.bite.kind === 'real') toast('Too slow — it spat the hook.');
+      else if (state.bite.kind === 'swirl') toast('You struck at the swirl. Wait for the take.');
       else toast('Nothing there. You pulled the bait off the spot.');
       state.bite = { kind: '', t: 0, window: 0 };
       beginWait();
@@ -162,7 +213,7 @@ export function createDay(angler, random) {
   }
 
   function hookUp() {
-    const fish = state.pendingFish ?? rollFish(state.spotAtBobber.id, hourOf(state.minutes), lureOf(angler).id, random);
+    const fish = state.pendingFish ?? rollFish(state.spotAtBobber.id, hourOf(state.minutes), lureOf(angler).id, random, state.weather);
     state.pendingFish = null;
     const girth = 0.8 + 0.4 * ((fish.kg - fish.species.kgMin) / Math.max(0.1, fish.species.kgMax - fish.species.kgMin));
     state.phase = PHASE_FIGHT;
@@ -174,6 +225,7 @@ export function createDay(angler, random) {
       maxDist: (state.bobber.x - ROD_TIP_X) / PIXELS_PER_METRE + 60,
       stamina: fish.species.stamina * girth,
       pull: 0,
+      singCd: 0,
       dartIn: 0.8 + random(),
       darting: 0,
       facing: 1,
@@ -182,6 +234,10 @@ export function createDay(angler, random) {
     if (hookedShadow) { hookedShadow.hooked = true; hookedShadow.x = state.bobber.x; hookedShadow.y = VIEW.waterY + 40; hookedShadow.size = 14 + fish.kg * 4; }
     state.hookedShadow = hookedShadow ?? null;
     state.bite = { kind: '', t: 0, window: 0 };
+    if (fish.species.id === GILDED_KOI.id) {
+      toast('The Gilded Koi! Play it gently.');
+      emit('koiHook');
+    }
     emit('hook');
   }
 
@@ -196,8 +252,10 @@ export function createDay(angler, random) {
 
   function landFish() {
     const fish = state.fight.fish;
-    state.landed = { fish, at: state.spotAtBobber.name };
+    const wasBest = !angler.lifetime.best || fish.kg > angler.lifetime.best.kg;
+    state.landed = { fish, at: state.spotAtBobber.name, isBest: wasBest };
     state.landedT = 0;
+    state.pursePop = 1;
     state.phase = PHASE_LANDED;
     angler.money += fish.value;
     angler.lifetime.catches += 1;
@@ -207,7 +265,7 @@ export function createDay(angler, random) {
     if (state.hookedShadow) state.hookedShadow.hooked = false;
     state.hookedShadow = null;
     state.fight = null;
-    emit('land');
+    emit('land', { species: fish.species.name, kg: fish.kg, value: fish.value });
     emit('coin', { value: fish.value });
   }
 
@@ -221,6 +279,7 @@ export function createDay(angler, random) {
     const rod = rodOf(angler);
     const line = lineOf(angler);
     const reeling = state.reelHeld;
+    fight.singCd = Math.max(0, (fight.singCd ?? 0) - dt);
     // Fish AI: darts are the reason you cannot just hold the button.
     fight.dartIn -= dt * (0.6 + fight.fish.species.dart * 0.8);
     if (fight.dartIn <= 0 && fight.stamina > 1.5) {
@@ -230,18 +289,34 @@ export function createDay(angler, random) {
     if (fight.darting > 0) fight.darting -= dt;
     const staminaFactor = Math.min(1, fight.stamina / 3);
     const dartBoost = fight.darting > 0 ? 1.9 : 1;
-    fight.pull = fight.stamina > 0.3
+    const pullTarget = fight.stamina > 0.3
       ? Math.min(1, fight.pullBase * staminaFactor * dartBoost)
       : 0.05;
+    // The pull eases toward its target over a beat, so a dart lands as a thump
+    // you can read on the bar rather than a number that teleports.
+    fight.pull += (pullTarget - fight.pull) * Math.min(1, (fight.darting > 0 ? 3.4 : 6) * dt);
+    if (fight.pull < 0.001) fight.pull = 0;
     // A fighting fish burns its own strength: cranking leans on it, and its hard
     // runs cost it plenty too, so patience plays even a pike out eventually.
     fight.stamina -= dt * (0.45 + (reeling ? 1.1 : fight.pull > 0.4 ? 1.4 : 0.15));
 
-    // Line tension: cranking adds, the fish's pull adds, easing off bleeds it away.
-    if (reeling) fight.tension += (FIGHT.reelTension + fight.pull * FIGHT.pullTension) / rod.tolerance * dt;
-    else fight.tension -= FIGHT.restRelief * dt;
-    if (!reeling && fight.pull > 0.4) fight.tension += fight.pull * FIGHT.pullTension * 0.7 * dt;
+    // Line tension: the bar eases toward whatever the moment loads onto it —
+    // cranking against the fish loads it up (the harder it pulls, the faster),
+    // easing off lets it breathe — so it climbs and falls smoothly instead of
+    // sawtoothing. A calm small fish on the crank holds well below the snap;
+    // cranking into a run is what parts a line.
+    const load = reeling
+      ? (FIGHT.reelTension * (0.55 + 0.55 * fight.pull) + fight.pull * FIGHT.pullTension) / rod.tolerance
+      : fight.pull > 0.4 ? fight.pull * FIGHT.pullTension * 0.7 : 0;
+    const relief = reeling ? FIGHT.reelRelief : FIGHT.restReliefEase;
+    fight.tension += load * dt - fight.tension * relief * dt;
     fight.tension = Math.max(0, fight.tension);
+
+    // The line sings near its limit: a last-chance audible tell before the snap.
+    if (fight.tension / line.maxTension > 0.86 && fight.singCd <= 0) {
+      fight.singCd = 1.4;
+      emit('sing');
+    }
 
     // Line out: the fish runs while it has stamina; the reel gathers otherwise.
     const runAway = fight.pull * FIGHT.fishRun * (fight.darting > 0 ? 1.5 : 1);
@@ -265,6 +340,7 @@ export function createDay(angler, random) {
   function step(dt) {
     state.time += dt;
     if (state.toastT > 0) state.toastT -= dt;
+    if (state.pursePop > 0) state.pursePop = Math.max(0, state.pursePop - dt * 0.9);
     for (const ring of state.splashRings) ring.t += dt;
     state.splashRings = state.splashRings.filter((r) => r.t < 1.4);
     for (const shadow of state.ambient) stepAmbient(shadow, dt, VIEW, state.time);
@@ -273,6 +349,19 @@ export function createDay(angler, random) {
 
     state.minutes += dt * CLOCK.minutesPerSecond * (state.phase === PHASE_IDLE ? 2.2 : 1);
     if (state.minutes >= DAY_MINUTES) { endDay(); return; }
+
+    // The sky may turn once mid-day: wind re-rolls and the fish re-tune to it.
+    state.weatherShiftIn -= dt * CLOCK.minutesPerSecond;
+    if (state.weatherShiftIn <= 0) {
+      state.weatherShiftIn = 150 + random() * 240;
+      const next = rollWeather(random);
+      if (next.id !== state.weather.id) {
+        state.weather = next;
+        state.wind = (random() * 2 - 1) * 70 * next.windScale;
+        toast(`The sky turns — ${next.name.toLowerCase()}.`);
+        emit('weather', { name: next.name });
+      }
+    }
 
     state.reelHeld = state.reelInput?.() ?? false;
 
@@ -294,7 +383,7 @@ export function createDay(angler, random) {
           state.castDistance = Math.round((state.bobber.x - ROD_TIP_X) / PIXELS_PER_METRE);
           state.splashRings.push({ x: state.bobber.x, y: VIEW.waterY, t: 0 });
           emit('splash', { distance: state.castDistance, spot: state.spotAtBobber.name });
-          beginWait();
+          beginWait(true);
         }
         break;
       }
@@ -302,16 +391,36 @@ export function createDay(angler, random) {
         if (state.bite.kind) {
           state.bite.t += dt;
           if (state.bite.t > state.bite.window) {
+            const kind = state.bite.kind;
             state.bite = { kind: '', t: 0, window: 0 };
-            beginWait();
+            if (kind === 'swirl') {
+              // The swirl was only a tell. Most takes follow at once; the rest
+              // keep the player honest about waiting.
+              const roll = random();
+              if (roll < 0.78) triggerBite();
+              else if (roll < 0.9) triggerNibble();
+              else beginWait();
+            } else {
+              beginWait();
+            }
           }
         } else {
           state.wait.timer += dt;
           if (state.wait.timer >= state.wait.nextEventIn) {
             state.wait.timer = 0;
             if (state.wait.nibblesLeft > 0) triggerNibble();
-            else if (random() < 0.82) triggerBite();
-            else { toast('The spot went cold. Wait for another shoal.'); state.wait.nibblesLeft = Math.floor(random() * 3); state.wait.nextEventIn = 4 + random() * 5; }
+            else if (random() < 0.82) {
+              // Half of all takes are preceded by a swirl, so watching the
+              // water genuinely pays; the rest come raw to keep nerve honest.
+              if (!state.wait.swirled && random() < 0.5) triggerSwirl();
+              else triggerBite();
+            } else {
+              toast('The spot went cold. Wait for another shoal.');
+              state.wait.nibblesLeft = Math.floor(random() * 3);
+              state.wait.nextEventIn = 4 + random() * 5;
+              state.wait.swirled = false;
+              state.koiArm = false; // a cold spot loses even the koi's interest
+            }
           }
         }
         break;
@@ -330,6 +439,8 @@ export function createDay(angler, random) {
     state.screen = SCREEN_LEDGER;
     state.phase = PHASE_IDLE;
     state.fight = null;
+    state.bite = { kind: '', t: 0, window: 0 };
+    state.koiArm = false;
     if (state.hookedShadow) state.hookedShadow.hooked = false;
     state.hookedShadow = null;
     emit('dayEnd');
@@ -354,7 +465,11 @@ export function createDay(angler, random) {
       state.minutes = 0;
       state.phase = PHASE_IDLE;
       state.todayCatches = [];
-      state.wind = (random() * 2 - 1) * 70;
+      const weather = rollWeather(random);
+      state.weather = weather;
+      state.weatherShiftIn = 120 + random() * 240;
+      state.wind = (random() * 2 - 1) * 70 * weather.windScale;
+      state.pursePop = 0;
       emit('select');
     },
   };

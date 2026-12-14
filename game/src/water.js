@@ -43,8 +43,9 @@ function paletteAt(minutes) {
   };
 }
 
-/** Whole backdrop: sky gradient, stars, sun or moon, hills, then the water. */
-export function drawSkyAndWater(ctx, minutes, time, wind) {
+/** Whole backdrop: sky gradient, stars, sun or moon, hills, then the water.
+ *  `weather` lays a faint veil so overcast reads dimmer, Emberfall warmer. */
+export function drawSkyAndWater(ctx, minutes, time, wind, weather) {
   const pal = paletteAt(minutes);
   const sky = ctx.createLinearGradient(0, 0, 0, VIEW.waterY);
   sky.addColorStop(0, pal.top);
@@ -52,8 +53,8 @@ export function drawSkyAndWater(ctx, minutes, time, wind) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, VIEW.width, VIEW.waterY);
 
-  // Stars fade in with the night.
-  if (pal.night > 0.05) {
+  // Stars fade in with the night (never through a grey overcast).
+  if (pal.night > 0.05 && !(weather && weather.id === 'overcast')) {
     ctx.globalAlpha = pal.night * 0.9;
     ctx.fillStyle = '#dfe6ff';
     for (let i = 0; i < 60; i += 1) {
@@ -106,6 +107,15 @@ export function drawSkyAndWater(ctx, minutes, time, wind) {
   ctx.fillRect(0, 362, VIEW.width, VIEW.waterY - 362);
 
   drawWater(ctx, pal);
+
+  // A whisper of the weather baked into the light itself.
+  if (weather && weather.id === 'overcast') {
+    ctx.fillStyle = 'rgba(148, 158, 172, 0.14)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.waterY);
+  } else if (weather && weather.id === 'emberfall') {
+    ctx.fillStyle = 'rgba(255, 132, 60, 0.07)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.waterY);
+  }
 }
 
 function drawHills(ctx, color, baseY, amp, freq, seed) {
@@ -149,17 +159,59 @@ export function drawSurface(ctx, minutes, time, wind) {
   ctx.restore();
 }
 
-/** Expanding rings where the bobber landed or a fish thrashed. */
+/** Expanding rings where the bobber landed, a fish thrashed, or a koi rose. */
 export function drawRings(ctx, rings) {
   ctx.save();
   for (const ring of rings) {
-    const r = 4 + ring.t * 46;
+    const r = (4 + ring.t * 46) * (ring.scale ?? 1);
     ctx.globalAlpha = Math.max(0, 0.7 - ring.t * 0.5);
-    ctx.strokeStyle = '#e8f2f8';
+    ctx.strokeStyle = ring.color ?? '#e8f2f8';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.ellipse(ring.x, ring.y, r, r * 0.3, 0, 0, Math.PI * 2);
     ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Weather in front of the scene: a grey veil with drizzle under overcast, and
+ * under Emberfall — the bend's own weather — a warm dusk haze with slow motes
+ * of ash drifting up off the water. Deterministic per frame: no stored state.
+ */
+export function drawWeather(ctx, weather, time, wind) {
+  if (!weather || weather.id === 'still' || weather.id === 'breeze') return;
+  ctx.save();
+  if (weather.id === 'overcast') {
+    ctx.fillStyle = 'rgba(150, 162, 178, 0.12)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.strokeStyle = 'rgba(200, 214, 228, 0.3)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const slant = 6 + wind * 0.06;
+    for (let i = 0; i < 46; i += 1) {
+      const speed = 300 + (i % 7) * 42;
+      const x = (i * 293 + time * 36) % (VIEW.width + 40) - 20;
+      const y = (i * 173 + time * speed) % (VIEW.height + 30) - 15;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - slant, y + 16);
+    }
+    ctx.stroke();
+  } else if (weather.id === 'emberfall') {
+    ctx.fillStyle = 'rgba(255, 138, 64, 0.05)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    for (let i = 0; i < 26; i += 1) {
+      const drift = Math.sin(time * (0.5 + (i % 5) * 0.13) + i) * 26 + Math.sin(time * 0.23 + i) * wind * 0.3;
+      const x = ((i * 197) % VIEW.width) + drift;
+      const speed = 20 + (i % 6) * 8;
+      const y = VIEW.height + 30 - ((i * 131 + time * speed) % (VIEW.height + 60));
+      const twinkle = 0.3 + 0.3 * Math.sin(time * 6 + i * 2.1);
+      ctx.globalAlpha = twinkle;
+      ctx.fillStyle = '#ffb066';
+      ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = twinkle * 0.35;
+      ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill();
+    }
   }
   ctx.restore();
 }

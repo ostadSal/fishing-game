@@ -20,12 +20,18 @@ const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
+const statusLine = document.getElementById('status');
 const world = createDay(loadAngler(), createRandom(seed));
 const input = createInput(canvas);
 const renderer = createRenderer(canvas);
 world.state.reelInput = () => input.reeling();
 
 const ui = { logOpen: false, shopIndex: 0, shopRows: shopRows(world.state.angler), hasSave: false };
+
+/** One short line the screen reader announces; sighted players never see it. */
+function announce(text) {
+  if (statusLine) statusLine.textContent = text;
+}
 
 function loadAngler() {
   try {
@@ -64,13 +70,22 @@ function handleEvents(events) {
           }
         }
         break;
-      case 'nibble': sfx.nibble(); break;
-      case 'bite': sfx.bite(); break;
+      case 'nibble': sfx.nibble(); announce('A nibble at the float. Hold your nerve.'); break;
+      case 'swirl': sfx.swirl(); announce('Something circles the bait. Get ready.'); break;
+      case 'bite': sfx.bite(); announce('A true bite. Strike now.'); break;
+      case 'koiRise': sfx.koiRise(); announce('The Gilded Koi rises to your bait. Strike now.'); break;
+      case 'koiHook': sfx.koiHook(); announce('The Gilded Koi is hooked. Play it gently.'); break;
+      case 'sing': sfx.sing(); announce('The line is singing. Ease off.'); break;
+      case 'weather': sfx.weather(); announce(`The sky turns: ${e.name}.`); break;
       case 'hook': sfx.hook(); break;
       case 'reel': sfx.reel(); break;
-      case 'snap': sfx.snap(); break;
-      case 'escape': sfx.escape(); break;
-      case 'land': sfx.land(); saveAngler(); break;
+      case 'snap': sfx.snap(); announce('The line snapped.'); break;
+      case 'escape': sfx.escape(); announce('The fish escaped.'); break;
+      case 'land':
+        sfx.land();
+        saveAngler();
+        announce(`Landed a ${e.species}, ${e.kg} kilograms, worth ${e.value}.`);
+        break;
       case 'coin': sfx.coin(); break;
       case 'dayEnd': saveAngler(); break;
       default: break;

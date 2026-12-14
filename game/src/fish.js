@@ -2,7 +2,7 @@
 // this hour with this lure, how heavy the one that bites is, and where the idle
 // shadows swim. Pure functions over the config tables; no drawing here.
 
-import { SPECIES } from './config.js';
+import { GILDED_KOI, SPECIES } from './config.js';
 import { rangeOf } from './random.js';
 
 const DAY_LENGTH_HOURS = 24;
@@ -14,13 +14,13 @@ export function hourOf(minutesSinceStart) {
 
 /** Weight a species by rarity, spot match, lure fancy and the hour window. */
 /** The species that bites, drawn from everything willing at this spot and hour. */
-export function rollSpecies(spotId, hour, lureId, random) {
+export function rollSpecies(spotId, hour, lureId, random, weather) {
   // Widen the hour window in steps so an empty hour still yields a fish rather
   // than a crash — the very edge of a window is simply a generous read.
   for (const slack of [0, 1, 2, 24]) {
     let total = 0;
     const weights = SPECIES.map((species) => {
-      const w = weightOfSlack(species, spotId, hour, lureId, slack);
+      const w = weightOfSlack(species, spotId, hour, lureId, slack, weather);
       total += w;
       return w;
     });
@@ -35,13 +35,15 @@ export function rollSpecies(spotId, hour, lureId, random) {
   return SPECIES.find((s) => s.spots.includes(spotId)) ?? SPECIES[0];
 }
 
-function weightOfSlack(species, spotId, hour, lureId, slack) {
+function weightOfSlack(species, spotId, hour, lureId, slack, weather) {
   let weight = species.rarity;
   if (!species.spots.includes(spotId)) return 0;
   if (!inWindowSlack(species, hour, lureId, slack)) return 0;
   if (species.art.glow && lureId === 'glowfly') weight *= 2.5;
   if (lureId === 'spinner' && ['pike', 'darter'].includes(species.id)) weight *= 2.5;
   if (lureId === 'glowfly' && ['catfish', 'moonbass', 'emberkoi'].includes(species.id)) weight *= 2;
+  // Dim skies bring glowing species up early and keep them late.
+  if (weather && weather.glow > 0 && species.art.glow) weight *= 1 + 1.6 * weather.glow;
   return weight;
 }
 
@@ -59,10 +61,21 @@ function inWindowSlack(species, hour, lureId, slack) {
  * A hooked fish: species plus rolled weight. Big fish are the rare tail of a
  * squared distribution, so most catches are modest and a 6 kg carp is an event.
  */
-export function rollFish(spotId, hour, lureId, random) {
-  const species = rollSpecies(spotId, hour, lureId, random);
+export function rollFish(spotId, hour, lureId, random, weather) {
+  const species = rollSpecies(spotId, hour, lureId, random, weather);
   if (!species) return null;
   const skew = random() * random();
+  const kg = Math.round((species.kgMin + (species.kgMax - species.kgMin) * skew) * 100) / 100;
+  return { species, kg, value: Math.max(1, Math.round(kg * species.value)) };
+}
+
+/**
+ * The Gilded Koi visit: a solid, honest weight (no runt koi) so the event always
+ * feels like an occasion when it finally comes.
+ */
+export function rollGildedKoi(random) {
+  const species = GILDED_KOI;
+  const skew = 0.4 + random() * 0.6;
   const kg = Math.round((species.kgMin + (species.kgMax - species.kgMin) * skew) * 100) / 100;
   return { species, kg, value: Math.max(1, Math.round(kg * species.value)) };
 }

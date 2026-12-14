@@ -167,11 +167,14 @@ export function drawShadowFish(ctx, shadow, t) {
   ctx.restore();
 }
 
-/** The fishing line: from the rod tip to the bobber with tension-driven sag. */
-export function drawLine(ctx, tip, bobber, tension01, phase) {
+/** The fishing line: from the rod tip to the bobber with tension-driven sag.
+ *  `singT` (game time) vibrates the line while it sings near the snap limit. */
+export function drawLine(ctx, tip, bobber, tension01, phase, singT = 0) {
   ctx.save();
-  ctx.strokeStyle = 'rgba(240,246,250,0.8)';
-  ctx.lineWidth = 1.2;
+  const sing = singT > 0;
+  ctx.strokeStyle = sing ? 'rgba(255, 214, 150, 0.95)' : 'rgba(240,246,250,0.8)';
+  ctx.lineWidth = sing ? 1.8 : 1.2;
+  const jitter = sing ? Math.sin(singT * 25) * 2 : 0;
   ctx.beginPath();
   ctx.moveTo(tip.x, tip.y);
   if (phase === 'flying' || bobber.y < VIEW.waterY) {
@@ -180,7 +183,7 @@ export function drawLine(ctx, tip, bobber, tension01, phase) {
   } else {
     // On the water: taut line barely sags, slack line hangs.
     const sag = 40 * (1 - tension01) + 6;
-    ctx.quadraticCurveTo((tip.x + bobber.x) / 2, Math.max(tip.y, bobber.y) + sag, bobber.x, bobber.y);
+    ctx.quadraticCurveTo((tip.x + bobber.x) / 2, Math.max(tip.y, bobber.y) + sag + jitter, bobber.x, bobber.y);
   }
   ctx.stroke();
   ctx.restore();

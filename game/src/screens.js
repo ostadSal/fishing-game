@@ -43,8 +43,8 @@ export function drawTitleScreen(ctx, time, saved, best) {
   ctx.font = `13px ${SERIF}`;
   ctx.fillStyle = 'rgba(230, 236, 246, 0.65)';
   ctx.fillText('Hold SPACE or the mouse to load a cast — release to send it.', VIEW.width / 2, 508);
-  ctx.fillText('Strike on the true bite. Crank when the line is calm, ease off when it sings.', VIEW.width / 2, 530);
-  ctx.fillText('1 2 3 pick a mark · L log · E end the day', VIEW.width / 2, 552);
+  ctx.fillText('A swirl is a promise; a nibble is a lie. Strike only the true bite.', VIEW.width / 2, 530);
+  ctx.fillText('Crank when the line is calm, ease off when it sings. 1 2 3 pick a mark · L log · E end the day', VIEW.width / 2, 552);
 }
 
 /** Ledger: every catch of the day, line by line, with the day's total worth. */
@@ -53,6 +53,13 @@ export function drawLedgerScreen(ctx, day, angler) {
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   panel(ctx, 240, 60, 800, 600);
   title(ctx, 640, 108, `Day ${angler.day} — the ledger`, 30);
+  const weather = day.state.weather;
+  if (weather) {
+    ctx.font = `14px ${SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(160, 226, 214, 0.7)';
+    ctx.fillText(`the sky kept: ${weather.name}`, 640, 134);
+  }
   const catches = day.state.todayCatches ?? [];
   if (catches.length === 0) {
     ctx.fillStyle = 'rgba(240, 230, 210, 0.6)';
